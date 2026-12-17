@@ -1,0 +1,30 @@
+spring:
+  session:
+    jdbc:
+      initialize-schema: never
+  datasource:
+    url: ${AUTH_DB_URL:jdbc:postgresql://localhost:5432/auth}
+    username: ${AUTH_DB_USER:auth}
+    password: ${AUTH_DB_PASSWORD}
+  cloud:
+    azure:
+      active-directory:
+        enabled: true
+        application-type: web_application
+        profile:
+          tenant-id: ${ENTRA_TENANT_ID}
+        credential:
+          client-id: ${ENTRA_CLIENT_ID}
+          client-secret: ${ENTRA_CLIENT_SECRET}
+        redirect-uri-template: ${AUTH_ISSUER}/login/oauth2/code/
+
+server:
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        secure: true
+
+auth:
+  issuer: ${AUTH_ISSUER}
+  signing-jwk: ${AUTH_SIGNING_JWK}
