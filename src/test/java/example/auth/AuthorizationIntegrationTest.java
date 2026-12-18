@@ -204,10 +204,9 @@ class AuthorizationIntegrationTest {
         assertThat(query(location, "redirect_uri")).isEqualTo(ISSUER + SecurityConfiguration.ENTRA_CALLBACK);
         secondInstance.perform(get(SecurityConfiguration.ENTRA_CALLBACK).cookie(cookie)
                         .param("state", query(location, "state")).param("error", "access_denied"))
-                .andExpect(status().is3xxRedirection())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl(
-                        ISSUER + "/login-failure"));
-        mvc.perform(get("/login-failure")).andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string("Microsoft Entra sign-in could not be completed"));
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM auth_audit_event started
                 JOIN auth_audit_event failed USING (correlation_id)
@@ -219,12 +218,7 @@ class AuthorizationIntegrationTest {
 
     @Test
     void browserCodeExchangeIssuesAnRs256IdTokenWithMinimalClaims() throws Exception {
-        String savedQuery = authorize().buildRequest(context.getServletContext()).getQueryString();
-        Cookie cookie = authenticatedSession(sessions, savedQuery);
-        secondInstance.perform(get("/login-success").cookie(cookie)).andExpect(status().is3xxRedirection())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl(
-                        ISSUER + "/oauth2/authorize?" + savedQuery));
-        mvc.perform(get("/login-success").cookie(cookie)).andExpect(status().isUnauthorized());
+        Cookie cookie = authenticatedSession(sessions);
         var authorization = secondInstance.perform(authorize().cookie(cookie)).andExpect(status().is3xxRedirection()).andReturn();
         String code = query(authorization.getResponse().getRedirectedUrl(), "code");
         var form = post("/oauth2/token").header("Authorization", basic("web", secret("web")))
@@ -269,9 +263,8 @@ class AuthorizationIntegrationTest {
                 .queryParam("code_challenge_method", "S256");
     }
 
-    private static <S extends Session> Cookie authenticatedSession(SessionRepository<S> repository, String query) {
+    private static <S extends Session> Cookie authenticatedSession(SessionRepository<S> repository) {
         S session = repository.createSession();
-        session.setAttribute(EntraLoginHandlers.RESUME, query);
         var principal = EntraLoginHandlers.authenticatedIdentity("local-entra-subject", Instant.now(),
                 java.util.List.of("ROLE_REPORTS_READER", "ROLE_ORDERS_READER"));
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,

@@ -25,7 +25,6 @@ import org.springframework.stereotype.Component;
 
 @Component
 class EntraLoginHandlers {
-    static final String RESUME = EntraLoginHandlers.class.getName() + ".resume";
     private final HttpSessionSecurityContextRepository sessions = new HttpSessionSecurityContextRepository();
     private final AuthProperties properties;
     private final UserRolesClient userRoles;
@@ -44,14 +43,14 @@ class EntraLoginHandlers {
         if (query == null) {
             audit.browser(BrowserAudit.callback(request), "entra_login", "failure",
                     subject, "missing_authorization_request");
-            response.sendRedirect(properties.issuer() + "/login-failure");
+            rejectLogin(response);
             return;
         }
         String oid = user.getIdToken().getClaimAsString("oid");
         if (oid == null || !oid.matches("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")) {
             audit.browser(BrowserAudit.callback(request), "entra_login", "failure",
                     subject, "missing_user_object_id");
-            response.sendRedirect(properties.issuer() + "/login-failure");
+            rejectLogin(response);
             return;
         }
         List<String> roles;
@@ -60,7 +59,7 @@ class EntraLoginHandlers {
         } catch (UserRolesClient.LookupFailed error) {
             audit.browser(BrowserAudit.callback(request), "entra_login", "failure",
                     subject, "user_roles_lookup_failed");
-            response.sendRedirect(properties.issuer() + "/login-failure");
+            rejectLogin(response);
             return;
         }
         audit.browser(BrowserAudit.callback(request), "entra_login", "success", subject, null);
@@ -71,13 +70,18 @@ class EntraLoginHandlers {
         context.setAuthentication(localIdentity);
         SecurityContextHolder.setContext(context);
         sessions.saveContext(context, request, response);
-        request.getSession().setAttribute(RESUME, query);
-        response.sendRedirect(properties.issuer() + "/login-success");
+        response.sendRedirect(properties.issuer() + "/oauth2/authorize?" + query);
     }
 
     void failure(HttpServletRequest request, HttpServletResponse response, AuthenticationException error) throws IOException {
         audit.browser(BrowserAudit.callback(request), "entra_login", "failure", null, AuditLog.errorCode(error));
-        response.sendRedirect(properties.issuer() + "/login-failure");
+        rejectLogin(response);
+    }
+
+    private void rejectLogin(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("text/plain;charset=UTF-8");
+        response.getWriter().write("Microsoft Entra sign-in could not be completed");
     }
 
     private String subject(OidcUser user) {

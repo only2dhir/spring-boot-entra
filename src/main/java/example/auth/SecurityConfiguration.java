@@ -97,7 +97,7 @@ class SecurityConfiguration {
     SecurityFilterChain entraLogin(HttpSecurity http, AuditLog audit, HttpSessionRequestCache requestCache,
             EntraLoginHandlers handlers) throws Exception {
         return http.authorizeHttpRequests(requests -> requests
-                        .requestMatchers(ENTRA_LOGIN, ENTRA_CALLBACK, "/login-success", "/login-failure").permitAll()
+                        .requestMatchers(ENTRA_LOGIN, ENTRA_CALLBACK).permitAll()
                         .anyRequest().denyAll())
                 .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .requestCache(cache -> cache.requestCache(requestCache))
