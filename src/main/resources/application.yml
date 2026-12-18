@@ -16,7 +16,7 @@ spring:
         credential:
           client-id: ${ENTRA_CLIENT_ID}
           client-secret: ${ENTRA_CLIENT_SECRET}
-        redirect-uri-template: ${AUTH_ISSUER}/login/oauth2/code/
+        redirect-uri-template: "{baseUrl}/demo/login/oauth2/code/entramfa/"
 
 server:
   servlet:
@@ -28,3 +28,4 @@ server:
 auth:
   issuer: ${AUTH_ISSUER}
   signing-jwk: ${AUTH_SIGNING_JWK}
+  user-info-base-url: ${AUTH_USER_INFO_BASE_URL:https://localhost:8080/demo/api/v1/user}

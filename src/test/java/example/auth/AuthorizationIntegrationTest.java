@@ -89,37 +89,62 @@ class AuthorizationIntegrationTest {
         registry.add("spring.cloud.azure.active-directory.profile.tenant-id", () -> "11111111-1111-1111-1111-111111111111");
         registry.add("spring.cloud.azure.active-directory.credential.client-id", () -> "22222222-2222-2222-2222-222222222222");
         registry.add("spring.cloud.azure.active-directory.credential.client-secret", () -> "unused-entra-test-secret");
-        registry.add("spring.cloud.azure.active-directory.redirect-uri-template", () -> ISSUER + "/login/oauth2/code/");
-        client(registry, "partner", "partner", "orders-api");
-        registry.add("auth.clients.partner.scopes", () -> "orders.read");
-        client(registry, "orders", "introspector", "orders-api");
-        client(registry, "billing", "introspector", "billing-api");
-        client(registry, "web", "web", "orders-api");
-        registry.add("auth.clients.web.scopes", () -> "orders.read");
-        registry.add("auth.clients.web.redirect-uri", () -> REDIRECT);
+        String adminHash = "{bcrypt}" + new BCryptPasswordEncoder(4).encode(SECRET);
+        registry.add("auth.registration-admin-secret-hash", () -> adminHash);
     }
 
-    private static void client(DynamicPropertyRegistry registry, String name, String kind, String audience) {
-        String prefix = "auth.clients." + name + ".";
-        String hash = "{bcrypt}" + new BCryptPasswordEncoder(4).encode(secret(name));
-        registry.add(prefix + "kind", () -> kind);
-        registry.add(prefix + "secret-hash", () -> hash);
-        if (audience != null) {
-            registry.add(prefix + "audience", () -> audience);
+    private void client(String id, String kind, String audience, String redirectUri) throws Exception {
+        if (jdbc.queryForObject("SELECT count(*) FROM oauth2_registered_client WHERE client_id = ?", Long.class, id) == 0) {
+            mvc.perform(register(id, kind, audience, redirectUri)
+                            .header("Authorization", basic("registration-admin", SECRET)))
+                    .andExpect(status().isCreated());
+        } else {
+            jdbc.update("""
+                    INSERT INTO oauth2_client_audience (registered_client_id, audience)
+                    SELECT id, ? FROM oauth2_registered_client WHERE client_id = ?
+                    ON CONFLICT (registered_client_id) DO NOTHING
+                    """, audience, id);
         }
     }
 
+    private MockHttpServletRequestBuilder register(String id, String kind, String audience, String redirectUri) {
+        var payload = JSON.createObjectNode().put("clientId", id).put("clientSecret", secret(id))
+                .put("kind", kind).put("audience", audience);
+        if (redirectUri != null) {
+            payload.put("redirectUri", redirectUri);
+        }
+        return post("/admin/oauth2/clients").contentType("application/json").content(payload.toString());
+    }
+
     @BeforeEach
-    void mvc() {
+    void mvc() throws Exception {
         mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(sharedSessions, security).build();
         var otherRepository = new JdbcIndexedSessionRepository(jdbc, new TransactionTemplate(transactions));
         secondInstance = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(new SessionRepositoryFilter<>(otherRepository), security).build();
+        client("partner", "PARTNER", "orders-api", null);
+        client("orders", "INTROSPECTOR", "orders-api", null);
+        client("billing", "INTROSPECTOR", "billing-api", null);
+        client("web", "WEB", "orders-api", REDIRECT);
+    }
+
+    @Test
+    void onlyAnAdministratorCanRegisterAPartnerThatCanImmediatelyRequestAToken() throws Exception {
+        String id = "partner-" + java.util.UUID.randomUUID().toString().substring(0, 12);
+        mvc.perform(register(id, "PARTNER", "orders-api", null)).andExpect(status().isUnauthorized());
+        var response = mvc.perform(register(id, "PARTNER", "orders-api", null)
+                        .header("Authorization", basic("registration-admin", SECRET)))
+                .andExpect(status().isCreated()).andReturn();
+        assertThat(body(response).has("clientSecret")).isFalse();
+        mvc.perform(register(id, "PARTNER", "orders-api", null)
+                        .header("Authorization", basic("registration-admin", SECRET)))
+                .andExpect(status().isConflict());
+        mvc.perform(token(id, secret(id)).param("scope", "write")).andExpect(status().isOk());
     }
 
     @Test
     void partnerTokenIsRs256AndIntrospectionIsRestrictedToItsApi() throws Exception {
-        JsonNode result = body(mvc.perform(token("partner", secret("partner")).param("scope", "orders.read"))
+        JsonNode result = body(mvc.perform(token("partner", secret("partner")).param("scope", "read"))
                 .andExpect(status().isOk()).andReturn());
         String token = result.get("access_token").asString();
         var jwt = SignedJWT.parse(token);
@@ -128,6 +153,7 @@ class AuthorizationIntegrationTest {
         assertThat(jwt.getJWTClaimsSet().getAudience()).containsExactly("orders-api");
         assertThat(jwt.getJWTClaimsSet().getStringClaim("token_use")).isEqualTo("access");
         assertThat(result.has("id_token")).isFalse();
+        assertThat(jwt.getJWTClaimsSet().getClaims()).doesNotContainKey("roles");
         JsonNode claims = body(mvc.perform(introspect("orders", token)).andExpect(status().isOk()).andReturn());
         assertThat(claims.get("active").asBoolean()).isTrue();
         assertThat(claims.get("aud").toString()).isEqualTo("[\"orders-api\"]");
@@ -175,10 +201,13 @@ class AuthorizationIntegrationTest {
                         .cookie(cookie)).andExpect(status().is3xxRedirection()).andReturn();
         String location = upstream.getResponse().getRedirectedUrl();
         assertThat(URI.create(location).getHost()).isEqualTo("login.microsoftonline.com");
-        assertThat(query(location, "redirect_uri")).isEqualTo(ISSUER + "/login/oauth2/code/");
-        secondInstance.perform(get("/login/oauth2/code/").cookie(cookie)
+        assertThat(query(location, "redirect_uri")).isEqualTo(ISSUER + SecurityConfiguration.ENTRA_CALLBACK);
+        secondInstance.perform(get(SecurityConfiguration.ENTRA_CALLBACK).cookie(cookie)
                         .param("state", query(location, "state")).param("error", "access_denied"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().is3xxRedirection())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl(
+                        ISSUER + "/login-failure"));
+        mvc.perform(get("/login-failure")).andExpect(status().isUnauthorized());
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM auth_audit_event started
                 JOIN auth_audit_event failed USING (correlation_id)
@@ -190,7 +219,12 @@ class AuthorizationIntegrationTest {
 
     @Test
     void browserCodeExchangeIssuesAnRs256IdTokenWithMinimalClaims() throws Exception {
-        Cookie cookie = authenticatedSession(sessions);
+        String savedQuery = authorize().buildRequest(context.getServletContext()).getQueryString();
+        Cookie cookie = authenticatedSession(sessions, savedQuery);
+        secondInstance.perform(get("/login-success").cookie(cookie)).andExpect(status().is3xxRedirection())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl(
+                        ISSUER + "/oauth2/authorize?" + savedQuery));
+        mvc.perform(get("/login-success").cookie(cookie)).andExpect(status().isUnauthorized());
         var authorization = secondInstance.perform(authorize().cookie(cookie)).andExpect(status().is3xxRedirection()).andReturn();
         String code = query(authorization.getResponse().getRedirectedUrl(), "code");
         var form = post("/oauth2/token").header("Authorization", basic("web", secret("web")))
@@ -212,6 +246,8 @@ class AuthorizationIntegrationTest {
         assertThat(accessJwt.getHeader().getAlgorithm()).isEqualTo(JWSAlgorithm.RS256);
         assertThat(accessJwt.verify(new RSASSAVerifier(signingKey.toRSAPublicKey()))).isTrue();
         assertThat(accessJwt.getJWTClaimsSet().getStringClaim("token_use")).isEqualTo("access");
+        assertThat(accessJwt.getJWTClaimsSet().getStringListClaim("roles"))
+                .containsExactly("ROLE_ORDERS_READER", "ROLE_REPORTS_READER");
         assertThat(accessJwt.getJWTClaimsSet().getAudience()).containsExactly("orders-api");
         assertThat(body(mvc.perform(introspect("orders", accessToken)).andExpect(status().isOk()).andReturn())
                 .get("active").asBoolean()).isTrue();
@@ -227,15 +263,17 @@ class AuthorizationIntegrationTest {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(VERIFIER.getBytes(StandardCharsets.US_ASCII));
         return get("/oauth2/authorize")
                 .queryParam("response_type", "code").queryParam("client_id", "web")
-                .queryParam("redirect_uri", REDIRECT).queryParam("scope", "openid orders.read")
+                .queryParam("redirect_uri", REDIRECT).queryParam("scope", "openid read")
                 .queryParam("state", "browser-test-state").queryParam("nonce", "browser-test-nonce")
                 .queryParam("code_challenge", Base64.getUrlEncoder().withoutPadding().encodeToString(digest))
                 .queryParam("code_challenge_method", "S256");
     }
 
-    private static <S extends Session> Cookie authenticatedSession(SessionRepository<S> repository) {
+    private static <S extends Session> Cookie authenticatedSession(SessionRepository<S> repository, String query) {
         S session = repository.createSession();
-        var principal = SecurityConfiguration.authenticatedIdentity("local-entra-subject", Instant.now());
+        session.setAttribute(EntraLoginHandlers.RESUME, query);
+        var principal = EntraLoginHandlers.authenticatedIdentity("local-entra-subject", Instant.now(),
+                java.util.List.of("ROLE_REPORTS_READER", "ROLE_ORDERS_READER"));
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,
                 new SecurityContextImpl(principal));
         repository.save(session);

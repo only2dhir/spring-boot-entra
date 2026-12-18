@@ -26,11 +26,8 @@ class AuditLog {
     private static final String TOKEN_CLIENT = AuditLog.class.getName() + ".client";
 
     private final JdbcOperations jdbc;
-    private final AuthProperties properties;
-
-    AuditLog(JdbcOperations jdbc, AuthProperties properties) {
+    AuditLog(JdbcOperations jdbc) {
         this.jdbc = jdbc;
-        this.properties = properties;
     }
 
     record Attempt(UUID id, String clientId) implements Serializable {}
@@ -42,7 +39,7 @@ class AuditLog {
         String grant = request.getParameter("grant_type");
         String scopes = grantedScopes == null ? null : grantedScopes.stream().sorted().collect(Collectors.joining(" "));
         if (scopes == null && clientId != null && request.getParameter("scope") != null) {
-            var allowed = properties.clients().get(clientId).scopes();
+            var allowed = ((OAuth2ClientAuthenticationToken) authentication).getRegisteredClient().getScopes();
             scopes = Arrays.stream(request.getParameter("scope").split(" "))
                     .filter(scope -> allowed.contains(scope) || scope.equals("openid"))
                     .distinct().sorted().collect(Collectors.joining(" "));

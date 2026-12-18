@@ -1,0 +1,39 @@
+databaseChangeLog:
+  - changeSet:
+      id: authorization-schema
+      author: central-auth
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            tableExists:
+              tableName: oauth2_registered_client
+      changes:
+        - sqlFile:
+            path: ../migration/V1__authorization_and_audit.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: browser-sessions
+      author: central-auth
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            tableExists:
+              tableName: spring_session
+      changes:
+        - sqlFile:
+            path: ../migration/V2__shared_browser_sessions.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: registered-client-audiences
+      author: central-auth
+      changes:
+        - sql:
+            sql: |
+              CREATE TABLE oauth2_client_audience (
+                  registered_client_id varchar(100) PRIMARY KEY REFERENCES oauth2_registered_client(id),
+                  audience varchar(150) NOT NULL
+              );
+              UPDATE oauth2_registered_client SET scopes = 'read,write'
+                  WHERE authorization_grant_types = 'client_credentials';
+              UPDATE oauth2_registered_client SET scopes = 'openid,read,write'
+                  WHERE authorization_grant_types = 'authorization_code';
