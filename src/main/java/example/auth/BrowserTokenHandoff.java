@@ -9,10 +9,13 @@ import java.util.Map;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Condition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -29,13 +32,15 @@ import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 @Configuration(proxyBeanMethods = false)
 @RestController
-@ConditionalOnProperty("auth.browser.client-id")
+@Conditional(BrowserTokenHandoff.HasClientId.class)
 class BrowserTokenHandoff {
     private static final String LOGIN = "/browser/login";
     private static final String CALLBACK = "/browser/callback";
@@ -49,6 +54,7 @@ class BrowserTokenHandoff {
 
     BrowserTokenHandoff(AuthProperties properties, @Value("${auth.browser.client-id}") String clientId,
             @Value("${auth.browser.client-secret}") String clientSecret) {
+        Assert.hasText(clientSecret, "Configure AUTH_BROWSER_CLIENT_SECRET for the browser handoff");
         this.issuer = properties.issuer();
         this.clientId = clientId;
         this.registrations = new InMemoryClientRegistrationRepository(ClientRegistration.withRegistrationId(REGISTRATION)
@@ -113,6 +119,13 @@ class BrowserTokenHandoff {
 
     void redirectFailure(HttpServletResponse response) throws IOException {
         response.sendRedirect(issuer.resolve("/login-failure").toString());
+    }
+
+    static final class HasClientId implements Condition {
+        @Override
+        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            return StringUtils.hasText(context.getEnvironment().getProperty("auth.browser.client-id"));
+        }
     }
 
     // Entra's upstream request uses Spring's default session slot. Keep the downstream request separate.

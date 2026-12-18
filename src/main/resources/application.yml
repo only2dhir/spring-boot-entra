@@ -26,6 +26,9 @@ server:
         secure: true
 
 auth:
+  browser:
+    client-id: ${AUTH_BROWSER_CLIENT_ID:}
+    client-secret: ${AUTH_BROWSER_CLIENT_SECRET:}
   issuer: https://localhost:8080/demo
   entra-callback-path: /login/oauth2/code/entramfa/
   signing-jwk: "file:///C:/private-auth/signing.jwk"
