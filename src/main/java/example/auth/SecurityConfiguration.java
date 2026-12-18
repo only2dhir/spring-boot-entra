@@ -27,7 +27,6 @@ import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
     static final String ENTRA_LOGIN = "/oauth2/authorization/azure";
-    static final String ENTRA_CALLBACK = "/scb-axess-svc-auth/login/oauth2/code/entramfa/";
 
     @Bean
     HttpSessionRequestCache requestCache() {
@@ -65,7 +64,8 @@ class SecurityConfiguration {
     @Order(2)
     SecurityFilterChain authorizationServer(HttpSecurity http, AuditLog audit,
             RegisteredClientRepository clients, HttpSessionRequestCache requestCache,
-            AuthorizationCodeExchange codeExchange, OAuthEndpointHandlers handlers) throws Exception {
+            AuthorizationCodeExchange codeExchange, OAuthEndpointHandlers handlers, AuthProperties properties)
+            throws Exception {
         var paths = PathPatternRequestMatcher.withDefaults();
         var tokenPath = paths.matcher("/oauth2/token");
         var userInfoPath = paths.matcher("/userinfo");
@@ -85,7 +85,8 @@ class SecurityConfiguration {
                 .requestCache(cache -> cache.requestCache(requestCache))
                 .exceptionHandling(exceptions -> exceptions
                         .defaultAuthenticationEntryPointFor(
-                                new LoginUrlAuthenticationEntryPoint(ENTRA_LOGIN), paths.matcher("/oauth2/authorize"))
+                                new LoginUrlAuthenticationEntryPoint(properties.issuer() + ENTRA_LOGIN),
+                                paths.matcher("/oauth2/authorize"))
                         .defaultAuthenticationEntryPointFor(handlers::missingClient, tokenPath))
                 .addFilterAfter(new BrowserAudit(audit, clients), SecurityContextHolderFilter.class)
                 .addFilterBefore(AuditLog.captureTokenClient(tokenPath), AuthorizationFilter.class)
@@ -95,14 +96,15 @@ class SecurityConfiguration {
     @Bean
     @Order(3)
     SecurityFilterChain entraLogin(HttpSecurity http, AuditLog audit, HttpSessionRequestCache requestCache,
-            EntraLoginHandlers handlers) throws Exception {
+            EntraLoginHandlers handlers,
+            @Value("${auth.entra-callback-path}") String callback) throws Exception {
         return http.authorizeHttpRequests(requests -> requests
-                        .requestMatchers(ENTRA_LOGIN, ENTRA_CALLBACK).permitAll()
+                        .requestMatchers(ENTRA_LOGIN, callback).permitAll()
                         .anyRequest().denyAll())
                 .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .requestCache(cache -> cache.requestCache(requestCache))
                 .with(AadWebApplicationHttpSecurityConfigurer.aadWebApplication(), Customizer.withDefaults())
-                .oauth2Login(login -> login.loginProcessingUrl(ENTRA_CALLBACK)
+                .oauth2Login(login -> login.loginProcessingUrl(callback)
                         .authorizationEndpoint(endpoint -> endpoint
                                 .authorizationRequestRepository(BrowserAudit.upstreamRequests(audit)))
                         .successHandler(handlers::success)

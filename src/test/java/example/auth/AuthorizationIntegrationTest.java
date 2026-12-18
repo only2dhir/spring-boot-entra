@@ -82,7 +82,6 @@ class AuthorizationIntegrationTest {
         Files.writeString(jwkFile, signingKey.toJSONString());
         registry.add("auth.signing-jwk", () -> jwkFile.toUri().toString());
         registry.add("auth.issuer", () -> ISSUER);
-        registry.add("AUTH_ISSUER", () -> ISSUER);
         registry.add("spring.datasource.url", () -> System.getenv("AUTH_TEST_DB_URL"));
         registry.add("spring.datasource.username", () -> System.getenv().getOrDefault("AUTH_TEST_DB_USER", "postgres"));
         registry.add("spring.datasource.password", () -> System.getenv().getOrDefault("AUTH_TEST_DB_PASSWORD", ""));
@@ -201,8 +200,9 @@ class AuthorizationIntegrationTest {
                         .cookie(cookie)).andExpect(status().is3xxRedirection()).andReturn();
         String location = upstream.getResponse().getRedirectedUrl();
         assertThat(URI.create(location).getHost()).isEqualTo("login.microsoftonline.com");
-        assertThat(query(location, "redirect_uri")).isEqualTo(ISSUER + SecurityConfiguration.ENTRA_CALLBACK);
-        secondInstance.perform(get(SecurityConfiguration.ENTRA_CALLBACK).cookie(cookie)
+        String callback = "/login/oauth2/code/entramfa/";
+        assertThat(query(location, "redirect_uri")).isEqualTo(ISSUER + callback);
+        secondInstance.perform(get(callback).cookie(cookie)
                         .param("state", query(location, "state")).param("error", "access_denied"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()

@@ -3,20 +3,20 @@ spring:
     jdbc:
       initialize-schema: never
   datasource:
-    url: ${AUTH_DB_URL:jdbc:postgresql://localhost:5432/auth}
-    username: ${AUTH_DB_USER:auth}
-    password: ${AUTH_DB_PASSWORD}
+    url: jdbc:postgresql://localhost:5432/auth
+    username: postgres
+    password: postgres
   cloud:
     azure:
       active-directory:
         enabled: true
         application-type: web_application
         profile:
-          tenant-id: ${ENTRA_TENANT_ID}
+          tenant-id: 5656gnnvnbvv
         credential:
-          client-id: ${ENTRA_CLIENT_ID}
-          client-secret: ${ENTRA_CLIENT_SECRET}
-        redirect-uri-template: "{baseUrl}/demo/login/oauth2/code/entramfa/"
+          client-id: xfbcvncn-bv-nbv
+          client-secret: cvnbvnvnvmvhmhvm
+        redirect-uri-template: "${auth.issuer}${auth.entra-callback-path}"
 
 server:
   servlet:
@@ -26,6 +26,7 @@ server:
         secure: true
 
 auth:
-  issuer: ${AUTH_ISSUER}
-  signing-jwk: ${AUTH_SIGNING_JWK}
+  issuer: https://localhost:8080/demo
+  entra-callback-path: /login/oauth2/code/entramfa/
+  signing-jwk: "file:///C:/private-auth/signing.jwk"
   user-info-base-url: ${AUTH_USER_INFO_BASE_URL:https://localhost:8080/demo/api/v1/user}
